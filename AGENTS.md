@@ -43,7 +43,7 @@ Lampa's UI uses its own focus/navigation system, including jQuery custom events 
 ## Files
 
 - `helper.js` — the plugin implementation.
-- `proxy/worker.js`, `proxy/wrangler.toml` — the Cloudflare Worker `rezka-proxy`: access key, HDrezka login and session (KV), request proxying. It fetches pages through the user's Deno Deploy proxy, because HDrezka answers Cloudflare with an empty 500. Secrets live only in Cloudflare.
+- `proxy/worker.js`, `proxy/wrangler.toml` — the Cloudflare Worker `rezka-proxy`: access key, HDrezka login and session (KV), request proxying. It uses plain sockets for HDrezka and the Filmix API, because HDrezka answers `fetch()` from Cloudflare with an empty 500. Secrets live only in Cloudflare.
 - `README.md` — installation, feature descriptions, dependencies, and verification notes.
 - `LICENSE` — repository license; preserve it.
 - `AGENTS.md` — project instructions for coding agents.

@@ -1,3 +1,5 @@
+import { connect } from "cloudflare:sockets";
+
 // HDrezka proxy for Online Mod (Lampa).
 // Based on nb557's cloudflare_worker.js (https://github.com/nb557/plugins),
 // with these changes:
@@ -12,11 +14,10 @@
 const DEFAULT_ALLOWED_HOSTS = ["rezka.ag", "hdrezka.ag", "kvk.zone", "filmix.gg", "filmixapp.cyou"];
 const REZKA_HOST = "kvk.zone";
 const REZKA_ORIGIN = "https://" + REZKA_HOST;
-// HDrezka answers film pages requested from Cloudflare with an empty 500
-// (checked 22.12.2026), so pages are fetched through the user's own Deno
-// Deploy proxy (nb557's deno_worker.js with a host allowlist). Only the login
-// itself goes to HDrezka directly: the password never passes through Deno.
-const PAGE_PROXY = "https://weird-perch-5180.justbench.deno.net/";
+// Requests sent with fetch() get an empty 500 from HDrezka's film pages
+// (checked 22.12.2026): Cloudflare adds its own headers to them. For these
+// hosts the request is written to a plain socket instead.
+const SOCKET_HOSTS = [REZKA_HOST, "filmixapp.cyou"];
 // Same value as Utils.baseUserAgent() in Online Mod.
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36";
@@ -50,22 +51,113 @@ async function credentialsId(env) {
   return Array.from(new Uint8Array(mark), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-// One request through PAGE_PROXY without following redirects. The cookie goes
-// in a header, not in the address, so it cannot end up in request logs.
+// One request without following redirects.
 async function send(url, method, headers, body) {
   headers = new Headers(headers);
-  headers.delete("CDN-Loop");
-  headers.delete("cf-connecting-ip");
-  if (headers.has("X-Real-IP")) headers.set("X-Forwarded-For", headers.get("X-Real-IP"));
-  const link = PAGE_PROXY + "enc2/" + encodeURIComponent(btoa("redirect=manual/" + url)) + "/x?jacred.test";
-  const response = await fetch(link, {method, headers, body, redirect: "manual"});
+  for (const name of [...headers.keys()]) {
+    if (/^(cdn-loop|cf-.*|x-forwarded-.*|connection|host|content-length|transfer-encoding|upgrade|te)$/.test(name)) headers.delete(name);
+  }
+  if ((headers.get("X-Real-IP") || "").includes(":")) headers.delete("X-Real-IP");
+  if (!SOCKET_HOSTS.includes(new URL(url).hostname)) return fetch(url, {method, headers, body, redirect: "manual"});
 
-  // The proxy wraps redirect targets into its own links: unwrap them.
-  const wrapped = (response.headers.get("Location") || "").match(/\/enc2\/([^\/?]+)/);
-  if (!wrapped) return response;
-  const answer = new Response(response.body, response);
-  answer.headers.set("Location", atob(decodeURIComponent(wrapped[1])).replace(/^redirect=manual\//, ""));
-  return answer;
+  let socket, timer;
+  const limit = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new UserError("Сайт не отвечает, повтори через минуту")), 20000);
+  });
+  try {
+    return await Promise.race([limit, (async () => {
+      const target = new URL(url);
+      const secure = target.protocol === "https:";
+      socket = connect({hostname: target.hostname, port: Number(target.port) || (secure ? 443 : 80)},
+        {secureTransport: secure ? "on" : "off", allowHalfOpen: true});
+      return parseResponse(await exchange(socket, target, method, headers, body), method);
+    })()]);
+  } finally {
+    clearTimeout(timer);
+    if (socket) socket.close().catch(() => {});
+  }
+}
+
+// Writes an HTTP/1.1 request and reads the whole answer.
+async function exchange(socket, target, method, headers, body) {
+  const bytes = body === undefined ? new Uint8Array(0) : typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body);
+  headers.set("Accept-Encoding", "gzip");
+  let head = method + " " + target.pathname + target.search + " HTTP/1.1\r\nHost: " + target.host + "\r\nConnection: close\r\n";
+  for (const [name, value] of headers) head += name + ": " + value.replace(/[\r\n]/g, " ") + "\r\n";
+  if (method === "POST") head += "Content-Length: " + bytes.length + "\r\n";
+  const writer = socket.writable.getWriter();
+  await writer.write(new TextEncoder().encode(head + "\r\n"));
+  if (bytes.length) await writer.write(bytes);
+  writer.releaseLock();
+
+  const chunks = [];
+  let size = 0;
+  const reader = socket.readable.getReader();
+  for (;;) {
+    let part;
+    try {
+      part = await reader.read();
+    } catch (e) {
+      // Some servers drop a TLS connection without closing it properly.
+      if (size) break;
+      throw e;
+    }
+    const {done, value} = part;
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+    if (size > 16 * 1024 * 1024) throw new UserError("Слишком большой ответ сайта");
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) { all.set(chunk, at); at += chunk.length; }
+  return all;
+}
+
+function lineEnd(bytes, from) {
+  for (let i = from; i + 1 < bytes.length; i++) if (bytes[i] === 13 && bytes[i + 1] === 10) return i;
+  return -1;
+}
+
+async function parseResponse(bytes, method) {
+  const text = new TextDecoder();
+  const headers = new Headers();
+  let end = lineEnd(bytes, 0);
+  const status = Number((text.decode(bytes.subarray(0, Math.max(end, 0))).match(/^HTTP\/1\.[01] (\d{3})/) || [])[1]);
+  if (!status || status < 200) throw new UserError("Сайт прислал непонятный ответ");
+  let at = end + 2;
+  while ((end = lineEnd(bytes, at)) > at) {
+    const line = text.decode(bytes.subarray(at, end));
+    const colon = line.indexOf(":");
+    if (colon > 0) headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+    at = end + 2;
+  }
+  let body = bytes.subarray(at + 2);
+  if (/chunked/i.test(headers.get("Transfer-Encoding") || "")) {
+    const parts = [];
+    let pos = 0, total = 0;
+    while ((end = lineEnd(body, pos)) !== -1) {
+      const length = parseInt(text.decode(body.subarray(pos, end)), 16);
+      if (!length) break;
+      parts.push(body.subarray(end + 2, end + 2 + length));
+      total += parts[parts.length - 1].length;
+      pos = end + 2 + length + 2;
+    }
+    const joined = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) { joined.set(part, offset); offset += part.length; }
+    body = joined;
+  }
+  if (method !== "HEAD" && Number(headers.get("Content-Length") || 0) > body.length) throw new UserError("Ответ сайта оборвался, повтори");
+  // Unpacked by the content, not by the header: HDrezka compresses pages even
+  // when asked not to.
+  if (body.length > 2 && body[0] === 0x1f && body[1] === 0x8b) {
+    body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  } else if (body.length && /br|zstd|deflate/i.test(headers.get("Content-Encoding") || "")) {
+    throw new UserError("Сайт прислал ответ в неизвестном сжатии");
+  }
+  for (const name of ["Transfer-Encoding", "Content-Length", "Content-Encoding", "Connection", "Keep-Alive"]) headers.delete(name);
+  return new Response(method === "HEAD" || status === 204 || status === 304 ? null : body, {status, headers});
 }
 
 // Follows redirects between allowed hosts only; cookies stay on the first host.

@@ -45,7 +45,7 @@ If HDrezka rejects the password, the Worker stops trying until the secret change
 
 The KV binding is `SESSION` (see `proxy/wrangler.toml`). Only `rezka.ag`, `hdrezka.ag`, `kvk.zone`, `filmix.gg`, and `filmixapp.cyou` can be proxied; `ALLOWED_HOSTS` adds more.
 
-HDrezka answers film pages requested directly from Cloudflare with an empty 500, so the Worker fetches pages through the user's own Deno Deploy proxy (`PAGE_PROXY` in `proxy/worker.js`; nb557's `deno_worker.js` with a host allowlist). The password goes from the Worker straight to HDrezka and never passes through that proxy.
+HDrezka answers film pages requested with the Worker's `fetch()` with an empty 500. The Worker therefore writes requests to `kvk.zone` and `filmixapp.cyou` to a plain TCP/TLS socket (`cloudflare:sockets`), which adds no Cloudflare headers. No other proxy is involved; the former Deno Deploy proxy is no longer used.
 
 ### Region handling
 
