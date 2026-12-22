@@ -43,6 +43,7 @@ Lampa's UI uses its own focus/navigation system, including jQuery custom events 
 ## Files
 
 - `helper.js` — the plugin implementation.
+- `proxy/worker.js`, `proxy/wrangler.toml` — the Cloudflare Worker `rezka-proxy`: access key, HDrezka login and session (KV), request proxying. It fetches pages through the user's Deno Deploy proxy, because HDrezka answers Cloudflare with an empty 500. Secrets live only in Cloudflare.
 - `README.md` — installation, feature descriptions, dependencies, and verification notes.
 - `LICENSE` — repository license; preserve it.
 - `AGENTS.md` — project instructions for coding agents.
@@ -59,7 +60,7 @@ The implementation is organized in this order:
 
 1. `installHistoryDirectOpen()` — viewing-history card entry behavior. It hooks history activities at `init` (and handles an already-open activity), scoped to `watch_history` and legacy `favorite` with `type === 'history'`.
 2. `installDirectPlay()` — Online Mod detection and Play/Trailers button behavior on the full-card page.
-3. HDrezka proxy section — constants (`REZKA_*`, `OWN_PROXY_URL`, `USER_AGENT`), storage/request/cookie helpers, login/logout flows, settings-button patching, and `installRezkaLogin()`.
+3. HDrezka Worker section — constants (`REZKA_*`, `OWN_PROXY_URL`, `ACCESS_KEY`), mirror and proxy settings, wiping of old credentials, the access-key check, and `installRezka()`.
 4. Region fallback section — geo request (`probeRegion()`), LGBT list guard and toggle helpers, and `installRegionFix()`.
 5. Adult-content section — `installAdultFix()` listens to full-page start and handles TMDB's `adult` flag.
 6. Startup section — `retry()` installs each feature independently, retrying every 500 ms for up to 240 attempts. Keep installers independent so a missing optional API does not prevent other features from loading.
@@ -76,7 +77,7 @@ Before editing, inspect `git status` and preserve unrelated user changes. After 
 
 - `installDirectPlay()` — wraps Lampa's source selector to open the visible Online Mod source directly and moves Lampa's native Trailers button next to Play.
 - `installHistoryDirectOpen()` — intercepts card entry in the synchronized `watch_history` activity and legacy `favorite` history, routing the selected card to its full page. Lampa's `params.activity` is an `ActivitySlide`; the component emitter and its items are at `params.activity.component`.
-- `installRezkaLogin()` and helpers — adapts Online Mod's HDrezka login/logout to its alternative proxy, fixes the mirror to `kvk.zone`, and configures `OWN_PROXY_URL` on non-Android platforms.
+- `installRezka()` and helpers — fixes the mirror to `kvk.zone`; on non-Android platforms points Online Mod at the Worker with the access key, removes and wipes the HDrezka credential entries, and adds the access-key field.
 - `installRegionFix()` — adjusts RU/BY region checks based on the geo lookup and manages the LGBT content toggle/list behavior.
 - `installAdultFix()` — clears TMDB's `adult` flag on full-card start after the user has confirmed adult content in Lampa settings.
 

@@ -1,0 +1,15 @@
+# Settings of the user's Cloudflare Worker. No secrets here: REZKA_LOGIN,
+# REZKA_PASSWORD and ACCESS_KEY live only in Cloudflare (Variables and secrets).
+name = "rezka-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+keep_vars = true
+
+# The access key is part of the request path, so requests are not logged.
+[observability]
+enabled = false
+
+[[kv_namespaces]]
+binding = "SESSION"
+id = "3e1fcb8e647f45d2aaa23c8ca5edd67b"

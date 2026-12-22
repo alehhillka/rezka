@@ -1,27 +1,25 @@
-/* Lampa helper plugins v1.8.5
+/* Lampa helper plugins v1.9.0
  * Install alongside https://nb557.github.io/plugins/online_mod.js
  *
  * 1. Play opens Online Mod directly, skipping the "Source" menu.
  * 2. The native Trailers button is moved right after Play.
- * 3. HDrezka login through your own proxy. Online Mod's "Log in to HDrezka"
- *    button posts straight to <mirror>/ajax/login/, which browsers and web
- *    views (lampa.mx, Media Station X, TV browsers) block by CORS. When Online
- *    Mod's alternative proxy is set (online_mod_proxy_other +
- *    online_mod_proxy_other_url), the same button and its status dot log in
- *    through that proxy instead, store the session cookies and switch Online
- *    Mod's HDrezka proxy on. "Log out of HDrezka" then clears those cookies.
- *    On Android, or with no alternative proxy set, both buttons keep Online
- *    Mod's original behaviour. No third-party proxy is ever used.
+ * 3. HDrezka through your own Cloudflare Worker (proxy/worker.js). The Worker
+ *    holds the HDrezka username and password and logs in itself, so on devices
+ *    Online Mod's username, password, login and logout entries are removed and
+ *    their stored values are wiped. A single "access key" field replaces them;
+ *    the key is entered once per device and never committed to this repository.
+ *    On Android Online Mod's original login stays. No third-party proxy is
+ *    ever used.
  * 4. HDrezka mirror is fixed to kvk.zone: rezka.ag and hdrezka.ag are behind
  *    an Anubis bot check, kvk.zone is not. The "HDrezka mirror" field is
  *    removed from Online Mod's settings and the value is set on every start.
  * 5. Online Mod switches its HDrezka proxy off on every start (initStorage,
- *    outside debug mode). While the alternative proxy is set, it is switched
- *    back on right after that, otherwise every HDrezka request goes direct and
- *    fails with "no network connection".
+ *    outside debug mode). Outside Android it is switched back on right after
+ *    that, otherwise every HDrezka request goes direct and fails.
  * 6. Outside Android the alternative proxy itself is set on every start:
- *    "Use alternative proxy" = on and the URL below. Online Mod also routes
- *    Filmix site requests through it, so the proxy must allow filmix.gg.
+ *    "Use alternative proxy" = on and the Worker address with the access key.
+ *    Online Mod also routes Filmix site requests through it, so the Worker
+ *    must allow filmix.gg.
  * 7. Region fallback. Lampa asks geo.<cub_domain> for the country and, when
  *    that request fails or returns garbage, assumes "ru". Its LGBT block
  *    (Lampa.VPN.is(['ru', 'by'])) then hides films regardless of the user's
@@ -166,24 +164,20 @@
         return true;
     }
 
-    /* ---------- HDrezka login through the user's own proxy ---------- */
+    /* ---------- HDrezka through the user's own Worker ---------- */
 
     var REZKA_COMPONENT = 'online_mod_rezka2';
     var REZKA_MIRROR_PARAM = 'online_mod_rezka2_mirror';
-    // rezka.ag and hdrezka.ag answer every URL, login included, with an Anubis
-    // bot check; kvk.zone does not (checked 27.10.2026).
+    // rezka.ag and hdrezka.ag answer every URL with an Anubis bot check;
+    // kvk.zone does not (checked 27.10.2026). The Worker logs in to this host.
     var REZKA_MIRROR = 'kvk.zone';
-    // Our Deno Deploy proxy (nb557's deno_worker.js with a host allowlist).
-    // A Cloudflare Worker does not work: kvk.zone answers every film page
-    // requested from Cloudflare with an empty 500.
-    var OWN_PROXY_URL = 'https://weird-perch-5180.justbench.deno.net/';
-    var REZKA_LOGIN = 'online_mod_rezka2_login';
-    var REZKA_LOGOUT = 'online_mod_rezka2_logout';
-    var REZKA_COOKIE = 'online_mod_rezka2_cookie';
-    var REZKA_STATUS = 'online_mod_rezka2_status';
-    // Same value as Utils.baseUserAgent() in Online Mod.
-    var USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-        '(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
+    // The user's own Cloudflare Worker (proxy/worker.js). It refuses every
+    // request without the access key, so this address may be public.
+    var OWN_PROXY_URL = 'https://rezka-proxy.eedeebench.workers.dev/';
+    var ACCESS_KEY = 'lampa_helper_access_key';
+    // Online Mod's entries that the Worker replaces: hidden and wiped.
+    var REZKA_BUTTONS = ['online_mod_rezka2_login', 'online_mod_rezka2_logout', 'online_mod_rezka2_fill_cookie'];
+    var REZKA_SECRETS = ['online_mod_rezka2_name', 'online_mod_rezka2_password', 'online_mod_rezka2_cookie'];
 
     function storage() {
         return window.Lampa.Storage;
@@ -206,248 +200,98 @@
         if (storage().field('online_mod_proxy_rezka2_mirror') !== true) storage().set('online_mod_proxy_rezka2_mirror', 'true');
     }
 
-    // Only Online Mod's alternative proxy (the user's own) is used; there is
-    // deliberately no fallback to a third-party proxy.
-    function ownProxy() {
-        if (storage().field('online_mod_proxy_other') !== true) return '';
-        var url = String(storage().field('online_mod_proxy_other_url') || '').trim();
-        if (!/^https?:\/\/[^\/]/.test(url)) return '';
-        return url.charAt(url.length - 1) === '/' ? url : url + '/';
-    }
-
     function isAndroid() {
         var Lampa = window.Lampa;
         return !!(Lampa.Platform && typeof Lampa.Platform.is === 'function' &&
             Lampa.Platform.is('android'));
     }
 
-    function useOwnLogin() {
-        return !isAndroid() && !!ownProxy();
+    function accessKey() {
+        return String(storage().get(ACCESS_KEY, '') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     }
 
-    // Online Mod reads both values on every request, so writing them at start
-    // is enough. On Android its native login works without a proxy.
+    // Online Mod appends its request to this address, so the key travels as
+    // the first part of the path. Without a key the Worker answers with a
+    // message that Online Mod shows to the user.
+    function ownProxyUrl() {
+        return OWN_PROXY_URL + 'k/' + (accessKey() || 'none') + '/';
+    }
+
+    // Online Mod reads these values on every request, so writing them at start
+    // and after a key change is enough.
     function forceOwnProxy() {
-        if (isAndroid()) return;
+        var url = ownProxyUrl();
         if (storage().field('online_mod_proxy_other') !== true) storage().set('online_mod_proxy_other', 'true');
-        if (storage().field('online_mod_proxy_other_url') !== OWN_PROXY_URL) storage().set('online_mod_proxy_other_url', OWN_PROXY_URL);
+        if (storage().field('online_mod_proxy_other_url') !== url) storage().set('online_mod_proxy_other_url', url);
+        // Online Mod's initStorage() switches this flag off on every start.
+        storage().set('online_mod_proxy_rezka2', 'true');
     }
 
-    // Online Mod's proxyLink(link, proxy, enc, 'enc2t').
-    function proxyLink(link, proxy, enc) {
-        var posEnd = link.lastIndexOf('?');
-        var posStart = link.lastIndexOf('://');
-        if (posEnd === -1 || posEnd <= posStart) posEnd = link.length;
-        if (posStart === -1) posStart = -3;
-        var name = link.substring(posStart + 3, posEnd);
-        posStart = name.lastIndexOf('/');
-        name = posStart !== -1 ? name.substring(posStart + 1) : '';
-        return proxy + 'enc2/' + encodeURIComponent(btoa(enc + link)) + '/' + name + '?jacred.test';
-    }
-
-    function parseJson(value) {
-        if (typeof value !== 'string') return value || {};
-        try {
-            return JSON.parse(value);
-        } catch (e) {
-            return {};
-        }
-    }
-
-    // The site returns the error either as a string or as {field: text}.
-    function messageText(message) {
-        if (!message) return '';
-        if (typeof message === 'string') return message;
-        var parts = [];
-        for (var key in message) {
-            if (Object.prototype.hasOwnProperty.call(message, key) && message[key]) {
-                parts.push(String(message[key]));
-            }
-        }
-        return parts.join('; ');
-    }
-
-    function collectCookies(headers) {
-        var list = headers && (headers['set-cookie'] || headers['Set-Cookie']);
-        if (!list) return '';
-        if (typeof list === 'string') list = [list];
-        if (!list.forEach) return '';
-
-        var values = {};
-        var order = [];
-        list.forEach(function (line) {
-            var parts = String(line).split(';')[0].split('=');
-            var key = parts.shift();
-            var value = parts.join('=');
-            if (!key) return;
-            if (value === 'deleted') {
-                delete values[key];
-                return;
-            }
-            if (!(key in values)) order.push(key);
-            values[key] = value || '';
+    function wipeRezkaSecrets() {
+        REZKA_SECRETS.forEach(function (name) {
+            if (storage().get(name, '')) storage().set(name, '');
         });
-
-        // Online Mod keeps PHPSESSID out of the stored value and adds its own.
-        var cookies = [];
-        order.forEach(function (key) {
-            if (key !== 'PHPSESSID' && key in values) cookies.push(key + '=' + values[key]);
-        });
-        return cookies.join('; ');
     }
 
-    function proxyRequest(method, link, enc, body, done) {
-        var xhr = new XMLHttpRequest();
-        var finished = false;
-
-        function end(error, json) {
-            if (finished) return;
-            finished = true;
-            done(error, json);
-        }
-
-        xhr.open(method, proxyLink(link, ownProxy(), enc), true);
-        xhr.timeout = 15000;
-        if (body) xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
-        xhr.onerror = function () { end('прокси недоступен (сеть)'); };
-        xhr.ontimeout = function () { end('прокси не ответил за 15 с'); };
-        xhr.onload = function () {
-            if (xhr.status !== 200) end('прокси вернул HTTP ' + xhr.status);
-            else end(null, parseJson(xhr.responseText));
-        };
-        xhr.send(body || null);
-    }
-
-    function rezkaLogin(success, error) {
-        var name = String(storage().get('online_mod_rezka2_name', '') || '');
-        var pass = String(storage().get('online_mod_rezka2_password', '') || '');
-        if (!name || !pass) {
-            notify('HDrezka: укажите логин и пароль');
-            error();
+    // Asks the Worker whether the key fits and the HDrezka login works.
+    function checkAccess() {
+        if (!accessKey()) {
+            notify('HDrezka: введи ключ доступа');
             return;
         }
-
-        var enc = 'param/User-Agent=' + encodeURIComponent(USER_AGENT) + '/cookie_plus/param/Cookie=/';
-        var body = 'login_name=' + encodeURIComponent(name) +
-            '&login_password=' + encodeURIComponent(pass) + '&login_not_save=0';
-
-        proxyRequest('POST', rezkaMirror() + '/ajax/login/', enc, body, function (failure, json) {
-            if (failure) {
-                notify('HDrezka: ' + failure);
-                error();
-                return;
-            }
-
-            var reply = parseJson(json.body);
-            if (!reply.success) {
-                storage().set(REZKA_STATUS, 'false');
-                notify('HDrezka: ' + (messageText(reply.message) || 'сайт не принял вход'));
-                error();
-                return;
-            }
-
-            var cookies = collectCookies(json.headers);
-            if (!cookies) {
-                notify('HDrezka: вход принят, но сайт не вернул куки');
-                error();
-                return;
-            }
-
-            storage().set(REZKA_COOKIE, cookies);
-            storage().set(REZKA_STATUS, 'true');
-            // Outside Android Online Mod sends the stored cookies only through
-            // its HDrezka proxy, and only to the mirror when this flag is on.
-            storage().set('online_mod_proxy_rezka2', 'true');
-            storage().set('online_mod_proxy_rezka2_mirror', 'true');
-            notify('HDrezka: вход выполнен. Перезапустите Lampa.');
-            success();
-        });
-    }
-
-    function rezkaLogout(success) {
-        var cookies = String(storage().get(REZKA_COOKIE, '') || '');
-        storage().set(REZKA_COOKIE, '');
-        storage().set(REZKA_STATUS, 'false');
-        notify('HDrezka: выход выполнен');
-        success();
-
-        // Best effort: also end the session on the site. The result does not
-        // matter, the local cookies are already gone.
-        if (cookies && ownProxy()) {
-            var enc = 'param/User-Agent=' + encodeURIComponent(USER_AGENT) + '/' +
-                'param/Cookie=' + encodeURIComponent(cookies) + '/';
-            proxyRequest('GET', rezkaMirror() + '/logout/', enc, null, function () {});
-        }
-    }
-
-    function setStatus(item, state) {
-        if (!item) return;
-        $('.settings-param__status', item).removeClass('active error wait').addClass(state);
-    }
-
-    // Wraps one Online Mod button: keeps its onRender (which adds the status
-    // dot), and replaces onChange only while our login applies.
-    function patchButton(param, action, showLoggedIn) {
-        if (!param || param.onlineModDirectPlay) return;
-        var originalRender = param.onRender;
-        var originalChange = param.onChange;
-        var item = null;
-
-        param.onRender = function (element) {
-            item = element;
-            if (typeof originalRender === 'function') originalRender.apply(this, arguments);
-            if (showLoggedIn && useOwnLogin() && storage().get(REZKA_STATUS, '') === 'true' &&
-                storage().get(REZKA_COOKIE, '')) {
-                setStatus(item, 'active');
-            }
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', ownProxyUrl() + 'status', true);
+        xhr.timeout = 30000;
+        xhr.onerror = xhr.ontimeout = function () { notify('HDrezka: Cloudflare не отвечает'); };
+        xhr.onload = function () {
+            var reply = null;
+            try {
+                reply = JSON.parse(xhr.responseText);
+            } catch (e) { /* an HTML answer, see below */ }
+            if (xhr.status === 403) notify('HDrezka: неверный ключ доступа');
+            else if (reply && reply.message) notify('HDrezka: ' + reply.message);
+            else notify('HDrezka: Cloudflare вернул HTTP ' + xhr.status);
         };
-
-        param.onChange = function () {
-            if (!useOwnLogin()) {
-                if (typeof originalChange === 'function') return originalChange.apply(this, arguments);
-                return;
-            }
-            setStatus(item, 'wait');
-            action(function () {
-                setStatus(item, 'active');
-            }, function () {
-                setStatus(item, 'error');
-            });
-        };
-
-        param.onlineModDirectPlay = true;
+        xhr.send();
     }
 
-    function installRezkaLogin() {
+    function installRezka() {
         var Lampa = window.Lampa;
         if (!window.appready || !Lampa || !Lampa.Storage || !Lampa.Noty ||
-            !Lampa.SettingsApi || typeof Lampa.SettingsApi.getParam !== 'function') return false;
+            !Lampa.SettingsApi || typeof Lampa.SettingsApi.getParam !== 'function' ||
+            typeof Lampa.SettingsApi.addParam !== 'function') return false;
 
         var params = Lampa.SettingsApi.getParam(REZKA_COMPONENT);
         if (!Array.isArray(params) || !params.length) return false;
 
-        var login = null;
-        var logout = null;
-        params.forEach(function (param) {
-            var name = param && param.param && param.param.name;
-            if (name === REZKA_LOGIN) login = param;
-            if (name === REZKA_LOGOUT) logout = param;
-        });
-        if (!login) return false;
-
-        forceOwnProxy();
         forceMirror();
-        // Runs after Online Mod's initStorage(), which resets this flag.
-        if (useOwnLogin()) storage().set('online_mod_proxy_rezka2', 'true');
+        var hidden = [REZKA_MIRROR_PARAM];
+        if (!isAndroid()) {
+            forceOwnProxy();
+            wipeRezkaSecrets();
+            hidden = hidden.concat(REZKA_BUTTONS, REZKA_SECRETS);
+        }
+
         // getParam returns Lampa's own list, so removing the entry hides the
         // field everywhere the settings are built.
         for (var i = params.length - 1; i >= 0; i--) {
-            if (params[i] && params[i].param && params[i].param.name === REZKA_MIRROR_PARAM) params.splice(i, 1);
+            if (params[i] && params[i].param && hidden.indexOf(params[i].param.name) !== -1) params.splice(i, 1);
         }
 
-        patchButton(login, rezkaLogin, true);
-        if (logout) patchButton(logout, rezkaLogout, false);
-        console.log(TAG, 'HDrezka login patched');
+        if (!isAndroid()) {
+            Lampa.SettingsApi.addParam({
+                component: REZKA_COMPONENT,
+                param: {name: ACCESS_KEY, type: 'input', values: '', 'default': '', placeholder: 'Не указан'},
+                field: {name: 'Ключ доступа', description: 'Один раз на устройстве. Логин и пароль HDrezka хранятся в Cloudflare'},
+                onChange: function () {
+                    forceOwnProxy();
+                    checkAccess();
+                }
+            });
+            // Show the key field first.
+            params.unshift(params.pop());
+        }
+        console.log(TAG, 'HDrezka settings patched');
         return true;
     }
 
@@ -614,7 +458,7 @@
 
     retry(installDirectPlay);
     retry(installHistoryDirectOpen);
-    retry(installRezkaLogin);
+    retry(installRezka);
     retry(installRegionFix);
     retry(installAdultFix);
 }());

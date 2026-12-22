@@ -1,6 +1,6 @@
 # Lampa Helper
 
-A single Lampa plugin, [`helper.js`](helper.js) (version 1.8.5). It adds playback, viewing-history, region, age-confirmation, and Online Mod fixes.
+A single Lampa plugin, [`helper.js`](helper.js) (version 1.9.0). It adds playback, viewing-history, region, age-confirmation, and Online Mod fixes.
 
 ## Install
 
@@ -8,7 +8,7 @@ A single Lampa plugin, [`helper.js`](helper.js) (version 1.8.5). It adds playbac
 2. In Lampa, open **Settings → Extensions → Add plugin** and enter the direct HTTPS URL to `helper.js`:
 
    ```text
-   https://justbench.github.io/lampa/helper.js?v=7
+   https://justbench.github.io/lampa/helper.js?v=8
    ```
 
 3. Reload Lampa.
@@ -27,13 +27,27 @@ Add the plugin separately in each browser or Lampa device where you want to use 
 
 Selecting a movie or series card in Lampa's viewing history opens its full page directly instead of opening the per-day viewing-history panel. Version 1.8.2 installs the handler early and also covers cards already on screen. This behavior still needs live verification after the update.
 
-### HDrezka login through a proxy
+### HDrezka through your own Cloudflare Worker
 
-The helper adapts Online Mod's HDrezka login buttons for browsers and web views where a direct cross-origin login request is blocked. It uses Online Mod's alternative proxy, stores the session cookies through that proxy, and enables the HDrezka proxy after login. Logout clears the stored cookies and attempts to end the site session.
+The HDrezka username and password are stored only as secrets of the Cloudflare Worker in [`proxy/`](proxy/). The Worker logs in once, keeps the session in Workers KV, and logs in again only when HDrezka drops the session. Session cookies never reach the devices.
 
-On non-Android devices, the helper enables Online Mod's alternative proxy and sets its URL from `OWN_PROXY_URL` in `helper.js`. The HDrezka mirror is fixed to `kvk.zone`. Online Mod may also route Filmix requests through the alternative proxy, so a custom proxy must allow `filmix.gg` and `filmixapp.cyou` as well as the required HDrezka hosts. On Android, Online Mod's native login behavior is preserved.
+Outside Android, the helper removes Online Mod's HDrezka username, password, cookie, login, and logout entries, wipes their stored values, and adds one field: **Access key** (`Ключ доступа`). Enter it once per device in **Settings → Online Mod → HDrezka**; the helper then reports whether the login works. The key is stored on the device only and must never be committed.
 
-To use a different proxy, update `OWN_PROXY_URL` and make sure the proxy is configured with a host allowlist. The helper does not provide or configure the proxy server itself. Online Mod's username and password are sent through the configured proxy to the selected mirror.
+If HDrezka rejects the password, the Worker stops trying until the secret changes, and Online Mod shows `Обнови пароль в Cloudflare`.
+
+On Android, Online Mod's native login behavior is preserved.
+
+**Worker setup** (Cloudflare dashboard → `rezka-proxy` → Settings → Variables and secrets, type **Secret**):
+
+| Name | Value |
+| --- | --- |
+| `REZKA_LOGIN` | HDrezka username or e-mail |
+| `REZKA_PASSWORD` | HDrezka password |
+| `ACCESS_KEY` | your own key, at least 10 Latin letters and digits |
+
+The KV binding is `SESSION` (see `proxy/wrangler.toml`). Only `rezka.ag`, `hdrezka.ag`, `kvk.zone`, `filmix.gg`, and `filmixapp.cyou` can be proxied; `ALLOWED_HOSTS` adds more.
+
+HDrezka answers film pages requested directly from Cloudflare with an empty 500, so the Worker fetches pages through the user's own Deno Deploy proxy (`PAGE_PROXY` in `proxy/worker.js`; nb557's `deno_worker.js` with a host allowlist). The password goes from the Worker straight to HDrezka and never passes through that proxy.
 
 ### Region handling
 
@@ -50,3 +64,5 @@ After **I am 18 or older** is confirmed (`adult_content_view = true`), the helpe
 The code uses ES5 syntax for older TV browsers and retries installation while Lampa APIs and Online Mod settings become available. Changes to those APIs may require updates.
 
 The Online Mod Play-menu and Trailers behavior was previously checked in a local web build. The viewing-history handling has not yet been verified after the 1.8.2 update. TV-device compatibility and actual video playback have not been verified.
+
+The Worker was tested locally against a simulated HDrezka: login, search, repeated login after a lost session, and a wrong password.
