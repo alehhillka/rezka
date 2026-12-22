@@ -1,4 +1,4 @@
-/* Lampa helper plugins v1.9.0
+/* Lampa helper plugins v1.9.1
  * Install alongside https://nb557.github.io/plugins/online_mod.js
  *
  * 1. Play opens Online Mod directly, skipping the "Source" menu.
@@ -8,15 +8,14 @@
  *    Online Mod's username, password, login and logout entries are removed and
  *    their stored values are wiped. A single "access key" field replaces them;
  *    the key is entered once per device and never committed to this repository.
- *    On Android Online Mod's original login stays. No third-party proxy is
- *    ever used.
+ *    This works the same on every platform, the Android app included.
  * 4. HDrezka mirror is fixed to kvk.zone: rezka.ag and hdrezka.ag are behind
  *    an Anubis bot check, kvk.zone is not. The "HDrezka mirror" field is
  *    removed from Online Mod's settings and the value is set on every start.
  * 5. Online Mod switches its HDrezka proxy off on every start (initStorage,
- *    outside debug mode). Outside Android it is switched back on right after
+ *    outside debug mode). It is switched back on right after
  *    that, otherwise every HDrezka request goes direct and fails.
- * 6. Outside Android the alternative proxy itself is set on every start:
+ * 6. The alternative proxy itself is set on every start:
  *    "Use alternative proxy" = on and the Worker address with the access key.
  *    Online Mod also routes Filmix site requests through it, so the Worker
  *    must allow filmix.gg.
@@ -200,12 +199,6 @@
         if (storage().field('online_mod_proxy_rezka2_mirror') !== true) storage().set('online_mod_proxy_rezka2_mirror', 'true');
     }
 
-    function isAndroid() {
-        var Lampa = window.Lampa;
-        return !!(Lampa.Platform && typeof Lampa.Platform.is === 'function' &&
-            Lampa.Platform.is('android'));
-    }
-
     function accessKey() {
         return String(storage().get(ACCESS_KEY, '') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     }
@@ -265,12 +258,9 @@
         if (!Array.isArray(params) || !params.length) return false;
 
         forceMirror();
-        var hidden = [REZKA_MIRROR_PARAM];
-        if (!isAndroid()) {
-            forceOwnProxy();
-            wipeRezkaSecrets();
-            hidden = hidden.concat(REZKA_BUTTONS, REZKA_SECRETS);
-        }
+        forceOwnProxy();
+        wipeRezkaSecrets();
+        var hidden = [REZKA_MIRROR_PARAM].concat(REZKA_BUTTONS, REZKA_SECRETS);
 
         // getParam returns Lampa's own list, so removing the entry hides the
         // field everywhere the settings are built.
@@ -278,19 +268,17 @@
             if (params[i] && params[i].param && hidden.indexOf(params[i].param.name) !== -1) params.splice(i, 1);
         }
 
-        if (!isAndroid()) {
-            Lampa.SettingsApi.addParam({
-                component: REZKA_COMPONENT,
-                param: {name: ACCESS_KEY, type: 'input', values: '', 'default': '', placeholder: 'Не указан'},
-                field: {name: 'Ключ доступа', description: 'Один раз на устройстве. Логин и пароль HDrezka хранятся в Cloudflare'},
-                onChange: function () {
-                    forceOwnProxy();
-                    checkAccess();
-                }
-            });
-            // Show the key field first.
-            params.unshift(params.pop());
-        }
+        Lampa.SettingsApi.addParam({
+            component: REZKA_COMPONENT,
+            param: {name: ACCESS_KEY, type: 'input', values: '', 'default': '', placeholder: 'Не указан'},
+            field: {name: 'Ключ доступа', description: 'Один раз на устройстве. Логин и пароль HDrezka хранятся в Cloudflare'},
+            onChange: function () {
+                forceOwnProxy();
+                checkAccess();
+            }
+        });
+        // Show the key field first.
+        params.unshift(params.pop());
         console.log(TAG, 'HDrezka settings patched');
         return true;
     }

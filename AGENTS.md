@@ -77,7 +77,7 @@ Before editing, inspect `git status` and preserve unrelated user changes. After 
 
 - `installDirectPlay()` — wraps Lampa's source selector to open the visible Online Mod source directly and moves Lampa's native Trailers button next to Play.
 - `installHistoryDirectOpen()` — intercepts card entry in the synchronized `watch_history` activity and legacy `favorite` history, routing the selected card to its full page. Lampa's `params.activity` is an `ActivitySlide`; the component emitter and its items are at `params.activity.component`.
-- `installRezka()` and helpers — fixes the mirror to `kvk.zone`; on non-Android platforms points Online Mod at the Worker with the access key, removes and wipes the HDrezka credential entries, and adds the access-key field.
+- `installRezka()` and helpers — fixes the mirror to `kvk.zone`; points Online Mod at the Worker with the access key, removes and wipes the HDrezka credential entries, and adds the access-key field.
 - `installRegionFix()` — adjusts RU/BY region checks based on the geo lookup and manages the LGBT content toggle/list behavior.
 - `installAdultFix()` — clears TMDB's `adult` flag on full-card start after the user has confirmed adult content in Lampa settings.
 

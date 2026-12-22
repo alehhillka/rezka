@@ -1,6 +1,6 @@
 # Lampa Helper
 
-A single Lampa plugin, [`helper.js`](helper.js) (version 1.9.0). It adds playback, viewing-history, region, age-confirmation, and Online Mod fixes.
+A single Lampa plugin, [`helper.js`](helper.js) (version 1.9.1). It adds playback, viewing-history, region, age-confirmation, and Online Mod fixes.
 
 ## Install
 
@@ -31,11 +31,9 @@ Selecting a movie or series card in Lampa's viewing history opens its full page 
 
 The HDrezka username and password are stored only as secrets of the Cloudflare Worker in [`proxy/`](proxy/). The Worker logs in once, keeps the session in Workers KV, and logs in again only when HDrezka drops the session. Session cookies never reach the devices.
 
-Outside Android, the helper removes Online Mod's HDrezka username, password, cookie, login, and logout entries, wipes their stored values, and adds one field: **Access key** (`Ключ доступа`). Enter it once per device in **Settings → Online Mod → HDrezka**; the helper then reports whether the login works. The key is stored on the device only and must never be committed.
+On every platform, the Android app included, the helper removes Online Mod's HDrezka username, password, cookie, login, and logout entries, wipes their stored values, and adds one field: **Access key** (`Ключ доступа`). Enter it once per device in **Settings → Online Mod → HDrezka**; the helper then reports whether the login works. The key is stored on the device only and must never be committed.
 
 If HDrezka rejects the password, the Worker stops trying until the secret changes, and Online Mod shows `Обнови пароль в Cloudflare`.
-
-On Android, Online Mod's native login behavior is preserved.
 
 **Worker setup** (Cloudflare dashboard → `rezka-proxy` → Settings → Variables and secrets, type **Secret**):
 
