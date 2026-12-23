@@ -172,7 +172,7 @@
     var REZKA_MIRROR = 'kvk.zone';
     // The user's own Cloudflare Worker (proxy/worker.js). It refuses every
     // request without the access key, so this address may be public.
-    var OWN_PROXY_URL = 'https://rezka-proxy.eedeebench.workers.dev/';
+    var OWN_PROXY_URL = 'https://rezka-proxy.oleg-pilipenko26.workers.dev/';
     var ACCESS_KEY = 'lampa_helper_access_key';
     // Online Mod's entries that the Worker replaces: hidden and wiped.
     var REZKA_BUTTONS = ['online_mod_rezka2_login', 'online_mod_rezka2_logout', 'online_mod_rezka2_fill_cookie'];
