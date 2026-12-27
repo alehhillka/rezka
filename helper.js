@@ -444,7 +444,7 @@
         }, 500);
     }
 
-    retry(installDirectPlay);
+   // retry(installDirectPlay);
     retry(installHistoryDirectOpen);
     retry(installRezka);
     retry(installRegionFix);
